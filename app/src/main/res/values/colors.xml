@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="graphite_chassis">#FF121315</color>
+    <color name="graphite_deck">#FF1A1C1F</color>
+    <color name="machined_brass">#FFC8A45D</color>
+    <color name="titanium_silver">#FF9DA3AE</color>
+    <color name="thermal_paper_white">#FFF5F3EE</color>
+    <color name="shutter_red">#FFE65C4F</color>
+</resources>

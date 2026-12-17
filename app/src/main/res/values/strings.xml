@@ -1,0 +1,116 @@
+<resources>
+    <string name="app_name">PaperSnap</string>
+    <string name="app_tagline">THERMAL RANGEFINDER · 58 / 80MM</string>
+
+    <!-- Navigation -->
+    <string name="nav_camera">Camera</string>
+    <string name="nav_editor">Darkroom</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Camera Screen -->
+    <string name="camera_no_printer_short">NO PRINTER</string>
+    <string name="camera_open_settings_cd">Open hardware settings</string>
+    <string name="camera_shutter_cd">Capture photo</string>
+    <string name="camera_gallery_cd">Pick photo from gallery</string>
+    <string name="camera_flash_cd">Toggle flash</string>
+    <string name="camera_flip_cd">Switch between front and rear camera</string>
+    <string name="camera_permission_title">Enable Camera Viewfinder</string>
+    <string name="camera_permission_body">PaperSnap uses CameraX with physical lens detection so you can shoot directly across your Ultrawide, Wide, Telephoto, and Front lenses—or import any photo straight from your gallery.</string>
+    <string name="camera_grant_permission_cta">Allow Camera Access</string>
+    <string name="camera_import_gallery_cta">Import from Gallery</string>
+
+    <!-- Photo Editor / Darkroom -->
+    <string name="editor_shell_title">Thermal Darkroom</string>
+    <string name="editor_back_cd">Back to viewfinder</string>
+    <string name="editor_compare_cd">Compare original photo with 1-bit thermal preview</string>
+    <string name="editor_thermal_preview_cd">Live 1-bit thermal print preview</string>
+    <string name="editor_ejection_preview_cd">Thermal print ejecting</string>
+    <string name="editor_rendering_thermal">Rendering 1-bit thermal preview…</string>
+    <string name="editor_badge_original">ORIGINAL</string>
+
+    <string name="editor_dither_dial_label">DITHER</string>
+    <string name="editor_effect_dial_label">FILM</string>
+    <string name="editor_lever_label">Pull lever to print</string>
+    <string name="editor_lever_short">PRINT</string>
+    <string name="editor_lever_pull_hint">PULL</string>
+
+    <string name="editor_crop_ratio_label">ASPECT RATIO PRESET</string>
+    <string name="editor_free_crop_zoom_label">Free Crop Framing</string>
+    <string name="editor_flip_label">Flip Mirror</string>
+
+    <string name="editor_tone_heading">THERMAL TONE CALIBRATION</string>
+    <string name="editor_reset_tone_cta">RESET</string>
+    <string name="editor_brightness_label">Brightness</string>
+    <string name="editor_contrast_label">Contrast</string>
+    <string name="editor_sharpness_label">Sharpness</string>
+
+    <string name="editor_polaroid_frame_label">Polaroid White Frame</string>
+    <string name="editor_polaroid_frame_hint">Classic wide bottom border with crisp caption typography.</string>
+    <string name="editor_caption_label">Frame Caption</string>
+    <string name="editor_caption_placeholder">e.g. Kyoto Evening</string>
+    <string name="editor_date_stamp_label">Analog Date Stamp</string>
+
+    <string name="editor_ejecting_status">Ejecting Thermal Print… %1$d%%</string>
+    <string name="editor_print_success_title">Print Ejected</string>
+    <string name="editor_print_success_body">All 1-bit ESC/POS raster bands and paper feed completed.</string>
+    <string name="editor_print_done_cta">Done</string>
+    <string name="editor_close_cta">Close</string>
+    <string name="editor_retry_print_cta">Retry Print</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_shell_title">Hardware Settings</string>
+    <string name="settings_subtitle_specs">BLUETOOTH SPP · PAPER · OPTICS</string>
+    <string name="settings_back_cd">Back to viewfinder</string>
+    <string name="settings_refresh_cd">Refresh Bluetooth devices and lenses</string>
+
+    <string name="settings_section_printer">Thermal Printer</string>
+    <string name="settings_default_printer_label">SAVED DEFAULT PRINTER</string>
+    <string name="settings_unknown_printer">Paired Thermal Printer</string>
+    <string name="settings_clear_printer_cd">Clear saved default printer</string>
+    <string name="settings_paired_devices_heading">PAIRED BLUETOOTH DEVICES</string>
+    <string name="settings_printer_tag">PRINTER</string>
+
+    <string name="settings_bt_badge_selected">SAVED</string>
+    <string name="settings_bt_badge_ready">BT READY</string>
+    <string name="settings_bt_badge_permission">PERMISSION</string>
+    <string name="settings_bt_badge_off">BT OFF</string>
+    <string name="settings_bt_badge_unsupported">NO BT</string>
+
+    <string name="settings_bt_unsupported_title">Bluetooth Unavailable</string>
+    <string name="settings_bt_unsupported_body">This device does not expose a Classic Bluetooth adapter required for SPP thermal printing.</string>
+    <string name="settings_bt_permission_title">Bluetooth Access Needed</string>
+    <string name="settings_bt_permission_body">Grant Nearby Devices (Bluetooth Connect) permission so PaperSnap can list your paired thermal printers and stream prints.</string>
+    <string name="settings_bt_grant_cta">Grant Bluetooth Access</string>
+    <string name="settings_bt_off_title">Bluetooth Is Turned Off</string>
+    <string name="settings_bt_off_body">Turn on Bluetooth to see paired thermal printers and run a test print.</string>
+    <string name="settings_open_bt_settings_cta">Open Bluetooth Settings</string>
+    <string name="settings_no_paired_title">No Paired Printers Found</string>
+    <string name="settings_no_paired_body">Pair your 58mm or 80mm thermal printer in Android Bluetooth settings first, then return here to select it.</string>
+    <string name="settings_pair_device_cta">Pair Printer in Settings</string>
+    <string name="settings_test_print_cta">Test Print</string>
+    <string name="settings_cancel_print_cta">Cancel Print</string>
+    <string name="settings_bt_pair_short">Pair</string>
+
+    <string name="print_status_connecting">Connecting over SPP…</string>
+    <string name="print_status_connecting_detail">Opening RFCOMM socket to thermal printer.</string>
+    <string name="print_status_streaming">Streaming raster… %1$d%%</string>
+    <string name="print_status_test_success">Test Print Sent</string>
+    <string name="print_status_test_success_detail">ESC/POS calibration pattern and paper feed completed.</string>
+    <string name="print_status_error_title">Print Failed</string>
+    <string name="action_ok">OK</string>
+
+    <string name="settings_section_paper_buffer">Paper &amp; Buffer Tuning</string>
+    <string name="settings_paper_width_label">THERMAL PAPER WIDTH</string>
+    <string name="settings_buffer_tuning_label">CHUNKED STREAM PACING</string>
+    <string name="settings_buffer_tuning_hint">Lower chunk sizes and higher delays prevent garbled prints on budget mini thermal printer buffers.</string>
+    <string name="settings_chunk_size_label">Chunk Size</string>
+    <string name="settings_chunk_delay_label">Inter-Chunk Delay</string>
+
+    <string name="settings_section_default_lens">Default Camera Lens</string>
+    <string name="settings_default_lens_hint">Choose which physical camera lens PaperSnap selects automatically when you open the viewfinder.</string>
+    <string name="settings_no_lenses_title">No Camera Lenses Detected</string>
+    <string name="settings_no_lenses_body">No physical camera sensors were reported by this device.</string>
+
+    <!-- Status Badges -->
+    <string name="badge_lens_default">1× WIDE</string>
+</resources>

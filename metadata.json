@@ -1,0 +1,6 @@
+{
+  "name": "PaperSnap",
+  "description": "Minimal Graphite & Brass retro-modern thermal camera and Bluetooth ESC/POS photo printer",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
