@@ -8,8 +8,10 @@ import com.example.core.model.PaperWidth
 import com.example.core.model.PhysicalLens
 import com.example.core.model.PrintError
 import com.example.core.model.PrintJobState
+import com.example.core.model.PrinterProtocol
 import com.example.core.model.UserSettings
 import com.example.data.settings.SettingsRepository
+import com.example.printer.BlePrinterDevice
 import com.example.printer.PairedPrinter
 import com.example.printer.PrintException
 import com.example.printer.ThermalPrintEngine
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class BluetoothStatus {
     READY,
@@ -58,9 +61,19 @@ data class SettingsUiState(
     val settings: UserSettings = UserSettings(),
     val pairedPrinters: List<PairedPrinter> = emptyList(),
     val bluetoothStatus: BluetoothStatus = BluetoothStatus.READY,
+    val blePrinters: List<BlePrinterDevice> = emptyList(),
+    val bleStatus: BluetoothStatus = BluetoothStatus.READY,
+    val isScanningBle: Boolean = false,
     val availableLenses: List<PhysicalLens> = emptyList(),
     val testPrintState: PrintJobState = PrintJobState.Idle,
-)
+) {
+    val activeTransportStatus: BluetoothStatus
+        get() = if (settings.printerProtocol == PrinterProtocol.BLE_CAT_PRINTER) {
+            bleStatus
+        } else {
+            bluetoothStatus
+        }
+}
 
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
@@ -70,22 +83,44 @@ class SettingsViewModel(
 
     private val pairedPrintersFlow = MutableStateFlow<List<PairedPrinter>>(emptyList())
     private val bluetoothStatusFlow = MutableStateFlow(BluetoothStatus.READY)
+    private val blePrintersFlow = MutableStateFlow<List<BlePrinterDevice>>(emptyList())
+    private val bleStatusFlow = MutableStateFlow(BluetoothStatus.READY)
+    private val isScanningBleFlow = MutableStateFlow(false)
     private val availableLensesFlow = MutableStateFlow<List<PhysicalLens>>(emptyList())
     private val testPrintStateFlow = MutableStateFlow<PrintJobState>(PrintJobState.Idle)
 
     private var activeTestPrintJob: Job? = null
+    private var activeBleScanJob: Job? = null
 
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settingsFlow,
         pairedPrintersFlow,
         bluetoothStatusFlow,
+        blePrintersFlow,
+        bleStatusFlow,
+        isScanningBleFlow,
         availableLensesFlow,
         testPrintStateFlow,
-    ) { settings, printers, btStatus, lenses, testPrintState ->
+    ) { values ->
+        val settings = values[0] as UserSettings
+        @Suppress("UNCHECKED_CAST")
+        val printers = values[1] as List<PairedPrinter>
+        val btStatus = values[2] as BluetoothStatus
+        @Suppress("UNCHECKED_CAST")
+        val bleDevices = values[3] as List<BlePrinterDevice>
+        val bleStatus = values[4] as BluetoothStatus
+        val isScanningBle = values[5] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val lenses = values[6] as List<PhysicalLens>
+        val testPrintState = values[7] as PrintJobState
+
         SettingsUiState(
             settings = settings,
             pairedPrinters = printers,
             bluetoothStatus = btStatus,
+            blePrinters = bleDevices,
+            bleStatus = bleStatus,
+            isScanningBle = isScanningBle,
             availableLenses = lenses,
             testPrintState = testPrintState,
         )
@@ -101,6 +136,11 @@ class SettingsViewModel(
     }
 
     fun refreshBluetoothPrinters() {
+        refreshClassicBluetooth()
+        refreshBleStatus()
+    }
+
+    private fun refreshClassicBluetooth() {
         val bt = thermalPrintEngine.bluetoothManager
         if (!bt.isBluetoothSupported()) {
             bluetoothStatusFlow.value = BluetoothStatus.UNSUPPORTED
@@ -135,13 +175,74 @@ class SettingsViewModel(
             }
     }
 
+    private fun refreshBleStatus() {
+        val ble = thermalPrintEngine.blePrinterManager
+        bleStatusFlow.value = when {
+            !ble.isBleSupported() -> BluetoothStatus.UNSUPPORTED
+            !ble.hasBlePermissions() -> BluetoothStatus.NEEDS_PERMISSION
+            !ble.isBluetoothEnabled() -> BluetoothStatus.BLUETOOTH_OFF
+            else -> BluetoothStatus.READY
+        }
+        if (bleStatusFlow.value != BluetoothStatus.READY) {
+            stopBleScan()
+        }
+    }
+
     fun refreshAvailableLenses() {
         availableLensesFlow.value = lensDiscovery.discoverLenses()
+    }
+
+    fun selectProtocol(protocol: PrinterProtocol) {
+        stopBleScan()
+        viewModelScope.launch {
+            settingsRepository.setPrinterProtocol(protocol)
+            if (testPrintStateFlow.value is PrintJobState.Error) {
+                testPrintStateFlow.value = PrintJobState.Idle
+            }
+            refreshBluetoothPrinters()
+        }
+    }
+
+    fun startBleScan() {
+        refreshBleStatus()
+        if (bleStatusFlow.value != BluetoothStatus.READY) return
+
+        activeBleScanJob?.cancel()
+        blePrintersFlow.value = emptyList()
+        isScanningBleFlow.value = true
+
+        activeBleScanJob = viewModelScope.launch {
+            try {
+                withTimeoutOrNull(BLE_SCAN_DURATION_MS) {
+                    thermalPrintEngine.blePrinterManager.scanNearbyPrinters().collect { devices ->
+                        blePrintersFlow.value = devices
+                    }
+                }
+            } finally {
+                isScanningBleFlow.value = false
+            }
+        }
+    }
+
+    fun stopBleScan() {
+        activeBleScanJob?.cancel()
+        activeBleScanJob = null
+        isScanningBleFlow.value = false
     }
 
     fun selectPrinter(printer: PairedPrinter) {
         viewModelScope.launch {
             settingsRepository.setPrinter(name = printer.name, address = printer.address)
+            if (testPrintStateFlow.value is PrintJobState.Error) {
+                testPrintStateFlow.value = PrintJobState.Idle
+            }
+        }
+    }
+
+    fun selectBlePrinter(device: BlePrinterDevice) {
+        stopBleScan()
+        viewModelScope.launch {
+            settingsRepository.setPrinter(name = device.name, address = device.address)
             if (testPrintStateFlow.value is PrintJobState.Error) {
                 testPrintStateFlow.value = PrintJobState.Idle
             }
@@ -157,6 +258,18 @@ class SettingsViewModel(
     fun selectPaperWidth(paperWidth: PaperWidth) {
         viewModelScope.launch {
             settingsRepository.setPaperWidth(paperWidth)
+        }
+    }
+
+    fun selectDarknessLevel(level: Int) {
+        viewModelScope.launch {
+            settingsRepository.setDarknessLevel(level)
+        }
+    }
+
+    fun setTsplInvertBits(invert: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setTsplInvertBits(invert)
         }
     }
 
@@ -196,6 +309,7 @@ class SettingsViewModel(
     }
 
     fun runTestPrint() {
+        stopBleScan()
         val currentSettings = uiState.value.settings
         activeTestPrintJob?.cancel()
         activeTestPrintJob = viewModelScope.launch {
@@ -215,6 +329,16 @@ class SettingsViewModel(
         if (testPrintStateFlow.value is PrintJobState.Success || testPrintStateFlow.value is PrintJobState.Error) {
             testPrintStateFlow.value = PrintJobState.Idle
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        stopBleScan()
+        activeTestPrintJob?.cancel()
+    }
+
+    companion object {
+        private const val BLE_SCAN_DURATION_MS = 12_000L
     }
 
     class Factory(

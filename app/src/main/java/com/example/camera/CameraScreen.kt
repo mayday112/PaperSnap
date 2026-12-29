@@ -2,7 +2,13 @@ package com.example.camera
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.RenderEffect
 import android.net.Uri
+import android.os.Build
+import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,7 +16,6 @@ import androidx.camera.core.Camera
 import androidx.camera.core.ImageCapture
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -46,6 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Exposure
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
@@ -59,6 +65,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -68,6 +76,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +94,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,6 +103,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.LocalVolumeShutterController
 import com.example.R
 import com.example.core.model.CropAspectRatio
 import com.example.core.model.LensCategory
@@ -109,6 +121,8 @@ import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.ThermalPaperWhite
 import com.example.ui.theme.TitaniumSilver
 import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun CameraScreen(
@@ -120,6 +134,7 @@ fun CameraScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = LocalHapticFeedback.current
+    val volumeShutterController = LocalVolumeShutterController.current
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -165,6 +180,49 @@ fun CameraScreen(
         }
     }
 
+    val canCapture = hasCameraPermission && imageCapture != null && !uiState.isCapturing
+
+    val triggerShutterCapture: () -> Unit = {
+        val capture = imageCapture
+        if (canCapture && capture != null) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            viewModel.onCaptureStarted()
+            CameraLensBinder.captureToCache(
+                context = context,
+                imageCapture = capture,
+                onSaved = { uri ->
+                    viewModel.onCaptureComplete()
+                    onPhotoReady(uri, uiState.aspectGuide)
+                },
+                onError = { err ->
+                    viewModel.onCaptureError(err)
+                },
+            )
+        }
+    }
+
+    val latestShutterAction by rememberUpdatedState(triggerShutterCapture)
+
+    // Register hardware Volume Up / Volume Down physical shutter while viewfinder is active
+    DisposableEffect(volumeShutterController, hasCameraPermission) {
+        if (hasCameraPermission) {
+            volumeShutterController.onVolumeShutter = { latestShutterAction() }
+        } else {
+            volumeShutterController.onVolumeShutter = null
+        }
+        onDispose {
+            volumeShutterController.onVolumeShutter = null
+        }
+    }
+
+    // Apply live monochrome preview effect directly on PreviewView (does not alter JPEG capture)
+    LaunchedEffect(previewView, uiState.isMonochromePreview) {
+        applyMonochromePreviewFilter(
+            previewView = previewView,
+            enabled = uiState.isMonochromePreview,
+        )
+    }
+
     // Acquire ProcessCameraProvider once camera permission is granted
     LaunchedEffect(hasCameraPermission) {
         if (!hasCameraPermission) return@LaunchedEffect
@@ -203,11 +261,32 @@ fun CameraScreen(
         }.onSuccess { (camera, capture) ->
             boundCamera = camera
             imageCapture = capture
+            val expState = camera.cameraInfo.exposureState
+            if (expState.isExposureCompensationSupported) {
+                val range = expState.exposureCompensationRange
+                viewModel.updateExposureCapabilities(
+                    minIndex = range.lower,
+                    maxIndex = range.upper,
+                    stepEv = expState.exposureCompensationStep.toFloat(),
+                    currentIndex = expState.exposureCompensationIndex,
+                )
+            } else {
+                viewModel.updateExposureCapabilities(0, 0, 0f, 0)
+            }
             viewModel.clearError()
         }.onFailure { err ->
             viewModel.onCaptureError(
                 err.localizedMessage ?: "Could not switch to ${lens.label}.",
             )
+        }
+    }
+
+    // Sync hardware CameraX exposure compensation live as the EV slider moves
+    LaunchedEffect(boundCamera, uiState.exposureIndex, uiState.supportsExposureControl) {
+        if (uiState.supportsExposureControl) {
+            runCatching {
+                boundCamera?.cameraControl?.setExposureCompensationIndex(uiState.exposureIndex)
+            }
         }
     }
 
@@ -247,9 +326,13 @@ fun CameraScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // TOP HARDWARE RAIL: Brand / Printer Telemetry + Flash + Aspect + Settings
+                // TOP HARDWARE RAIL: Brand / Printer Telemetry + Mono + Flash + Aspect + Settings
                 CameraTopHardwareRail(
                     uiState = uiState,
+                    onToggleMono = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.toggleMonochromePreview()
+                    },
                     onToggleFlash = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         viewModel.cycleFlashMode()
@@ -297,8 +380,13 @@ fun CameraScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
 
-                        // Active lens & focal metadata engraved badge inside top-left viewfinder
+                        // Active lens & viewfinder mode engraved badge inside top-left viewfinder
                         uiState.activeLens?.let { lens ->
+                            val viewTag = if (uiState.isMonochromePreview) {
+                                stringResource(R.string.camera_mono_label)
+                            } else {
+                                stringResource(R.string.camera_color_label)
+                            }
                             Surface(
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
@@ -308,7 +396,7 @@ fun CameraScreen(
                                 border = BorderStroke(1.dp, MachinedBrass.copy(alpha = 0.45f)),
                             ) {
                                 Text(
-                                    text = "${lens.label} · ${uiState.aspectGuide.label}",
+                                    text = "${lens.label} · ${uiState.aspectGuide.label} · $viewTag",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MachinedBrass,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -371,7 +459,27 @@ fun CameraScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                // HARDWARE EV EXPOSURE COMPENSATION STRIP
+                if (hasCameraPermission && uiState.supportsExposureControl) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ExposureCompensationStrip(
+                        exposureIndex = uiState.exposureIndex,
+                        minIndex = uiState.exposureMin,
+                        maxIndex = uiState.exposureMax,
+                        evValue = uiState.exposureEvValue,
+                        onExposureChange = { idx ->
+                            if (idx != uiState.exposureIndex) {
+                                viewModel.setExposureIndex(idx)
+                            }
+                        },
+                        onResetExposure = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.resetExposure()
+                        },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // PHYSICAL LENS SELECTOR BAR
                 if (hasCameraPermission && uiState.availableLenses.isNotEmpty()) {
@@ -383,31 +491,16 @@ fun CameraScreen(
                             viewModel.selectLens(lens)
                         },
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
 
                 // BOTTOM TACTILE CAMERA DECK (Gallery Picker · Machined Shutter · Flip Lens)
                 CameraBottomDeck(
-                    canCapture = hasCameraPermission && imageCapture != null && !uiState.isCapturing,
+                    canCapture = canCapture,
                     isCapturing = uiState.isCapturing,
                     canFlipFrontBack = hasCameraPermission && uiState.canFlipFrontBack,
                     onGalleryClick = launchGalleryPicker,
-                    onShutterClick = {
-                        val capture = imageCapture ?: return@CameraBottomDeck
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        viewModel.onCaptureStarted()
-                        CameraLensBinder.captureToCache(
-                            context = context,
-                            imageCapture = capture,
-                            onSaved = { uri ->
-                                viewModel.onCaptureComplete()
-                                onPhotoReady(uri, uiState.aspectGuide)
-                            },
-                            onError = { err ->
-                                viewModel.onCaptureError(err)
-                            },
-                        )
-                    },
+                    onShutterClick = triggerShutterCapture,
                     onFlipClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         viewModel.toggleFrontBackLens()
@@ -418,9 +511,48 @@ fun CameraScreen(
     }
 }
 
+private fun applyMonochromePreviewFilter(
+    previewView: PreviewView,
+    enabled: Boolean,
+) {
+    if (!enabled) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            previewView.setRenderEffect(null)
+        } else {
+            previewView.setLayerType(View.LAYER_TYPE_NONE, null)
+        }
+        return
+    }
+
+    // Perceptual grayscale + subtle thermal contrast boost for realistic B&W composition
+    val desatMatrix = ColorMatrix().apply { setSaturation(0f) }
+    val contrast = 1.12f
+    val translate = (-0.5f * contrast + 0.5f) * 255f
+    val contrastMatrix = ColorMatrix(
+        floatArrayOf(
+            contrast, 0f, 0f, 0f, translate,
+            0f, contrast, 0f, 0f, translate,
+            0f, 0f, contrast, 0f, translate,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    )
+    desatMatrix.postConcat(contrastMatrix)
+    val filter = ColorMatrixColorFilter(desatMatrix)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        previewView.setRenderEffect(RenderEffect.createColorFilterEffect(filter))
+    } else {
+        previewView.setLayerType(
+            View.LAYER_TYPE_HARDWARE,
+            Paint().apply { colorFilter = filter },
+        )
+    }
+}
+
 @Composable
 private fun CameraTopHardwareRail(
     uiState: CameraUiState,
+    onToggleMono: () -> Unit,
     onToggleFlash: () -> Unit,
     onCycleAspect: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -458,7 +590,7 @@ private fun CameraTopHardwareRail(
                 )
                 val printerSummary = uiState.printerName ?: stringResource(R.string.camera_no_printer_short)
                 Text(
-                    text = "${uiState.paperWidth.widthMm}MM · $printerSummary",
+                    text = "${uiState.paperWidth.widthMm}MM · ${uiState.printerProtocol.shortLabel} · $printerSummary",
                     style = MaterialTheme.typography.labelSmall,
                     color = TitaniumSilver,
                     maxLines = 1,
@@ -467,11 +599,38 @@ private fun CameraTopHardwareRail(
             }
         }
 
-        // Right: Flash + Aspect Guide + Settings Gear (all >= 48.dp touch targets)
+        // Right: MONO/CLR + Flash + Aspect Guide + Settings Gear (all >= 48.dp touch targets)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            val monoCd = stringResource(R.string.camera_mono_toggle_cd)
+            Surface(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onToggleMono)
+                    .semantics { contentDescription = monoCd }
+                    .testTag("camera_mono_toggle_button"),
+                shape = RoundedCornerShape(8.dp),
+                color = if (uiState.isMonochromePreview) MachinedBrass else GraphiteRecessed,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (uiState.isMonochromePreview) MachinedBrass else HairlineSeam,
+                ),
+            ) {
+                Text(
+                    text = if (uiState.isMonochromePreview) {
+                        stringResource(R.string.camera_mono_label)
+                    } else {
+                        stringResource(R.string.camera_color_label)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (uiState.isMonochromePreview) BrassInk else TitaniumSilver,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+
             IconButton(
                 onClick = onToggleFlash,
                 enabled = !isFrontLens,
@@ -508,7 +667,7 @@ private fun CameraTopHardwareRail(
                     text = uiState.aspectGuide.label,
                     style = MaterialTheme.typography.labelMedium,
                     color = MachinedBrass,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 )
             }
 
@@ -523,6 +682,74 @@ private fun CameraTopHardwareRail(
                     modifier = Modifier.size(22.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ExposureCompensationStrip(
+    exposureIndex: Int,
+    minIndex: Int,
+    maxIndex: Int,
+    evValue: Float,
+    onExposureChange: (Int) -> Unit,
+    onResetExposure: () -> Unit,
+) {
+    val evFormatted = String.format(Locale.US, "%+.1f", evValue)
+    val resetCd = stringResource(R.string.camera_ev_reset_cd)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = GraphiteDeck,
+        border = BorderStroke(1.dp, HairlineSeam),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onResetExposure)
+                    .semantics { contentDescription = resetCd }
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .testTag("camera_ev_reset_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Exposure,
+                    contentDescription = null,
+                    tint = if (exposureIndex != 0) MachinedBrass else TitaniumSilver,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "${stringResource(R.string.camera_ev_label)} $evFormatted",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (exposureIndex != 0) MachinedBrass else TitaniumSilver,
+                )
+            }
+
+            Slider(
+                value = exposureIndex.coerceIn(minIndex, maxIndex).toFloat(),
+                onValueChange = { raw ->
+                    onExposureChange(raw.roundToInt().coerceIn(minIndex, maxIndex))
+                },
+                valueRange = minIndex.toFloat()..maxIndex.toFloat(),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("camera_ev_slider"),
+                colors = SliderDefaults.colors(
+                    thumbColor = MachinedBrass,
+                    activeTrackColor = MachinedBrass,
+                    inactiveTrackColor = GraphiteElevated,
+                ),
+            )
         }
     }
 }
@@ -663,6 +890,7 @@ private fun TactileShutterButton(
         animationSpec = spring(stiffness = 500f),
         label = "shutter_scale",
     )
+    val shutterCd = stringResource(R.string.camera_shutter_cd)
 
     Box(
         modifier = Modifier
@@ -679,6 +907,7 @@ private fun TactileShutterButton(
                 enabled = enabled,
                 onClick = onClick,
             )
+            .semantics { contentDescription = shutterCd }
             .testTag("camera_shutter_button"),
         contentAlignment = Alignment.Center,
     ) {

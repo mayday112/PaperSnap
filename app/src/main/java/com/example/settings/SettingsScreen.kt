@@ -6,9 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,26 +20,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SettingsBluetooth
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,47 +38,49 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.model.LensCategory
 import com.example.core.model.PaperWidth
 import com.example.core.model.PhysicalLens
-import com.example.core.model.PrintJobState
-import com.example.printer.PairedPrinter
+import com.example.core.model.PrinterProtocol
+import com.example.core.model.UserSettings
+import com.example.ui.theme.BrassInk
 import com.example.ui.theme.GraphiteElevated
 import com.example.ui.theme.GraphiteRecessed
 import com.example.ui.theme.HairlineSeam
 import com.example.ui.theme.MachinedBrass
-import com.example.ui.theme.ShutterRed
-import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.ThermalPaperWhite
 import com.example.ui.theme.TitaniumSilver
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -102,15 +93,20 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Refresh paired Bluetooth devices whenever returning from system Bluetooth settings
+    // Refresh Bluetooth state on resume and halt BLE scans on pause/dispose
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshBluetoothPrinters()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.refreshBluetoothPrinters()
+                Lifecycle.Event.ON_PAUSE -> viewModel.stopBleScan()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            viewModel.stopBleScan()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
@@ -120,12 +116,17 @@ fun SettingsScreen(
     }
 
     val requestBluetoothPermissions: () -> Unit = {
+        val isBle = uiState.settings.printerProtocol == PrinterProtocol.BLE_CAT_PRINTER
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             bluetoothPermissionLauncher.launch(
                 arrayOf(
                     Manifest.permission.BLUETOOTH_CONNECT,
                     Manifest.permission.BLUETOOTH_SCAN,
                 ),
+            )
+        } else if (isBle) {
+            bluetoothPermissionLauncher.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION),
             )
         } else {
             viewModel.refreshBluetoothPrinters()
@@ -204,15 +205,25 @@ fun SettingsScreen(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                // MODULE 1: Bluetooth Thermal Printer & Test Print
+                // MODULE 1: Multi-Protocol Printer (ESC/POS SPP · TSPL SPP · BLE Cat MX06) & Test Print
                 PrinterSelectionModule(
                     uiState = uiState,
+                    onSelectProtocol = viewModel::selectProtocol,
                     onRequestPermission = requestBluetoothPermissions,
                     onOpenBluetoothSettings = openSystemBluetoothSettings,
                     onSelectPrinter = viewModel::selectPrinter,
+                    onStartBleScan = {
+                        if (uiState.bleStatus == BluetoothStatus.NEEDS_PERMISSION) {
+                            requestBluetoothPermissions()
+                        } else {
+                            viewModel.startBleScan()
+                        }
+                    },
+                    onStopBleScan = viewModel::stopBleScan,
+                    onSelectBlePrinter = viewModel::selectBlePrinter,
                     onClearPrinter = viewModel::clearSelectedPrinter,
                     onRunTestPrint = {
-                        if (uiState.bluetoothStatus == BluetoothStatus.NEEDS_PERMISSION) {
+                        if (uiState.activeTransportStatus == BluetoothStatus.NEEDS_PERMISSION) {
                             requestBluetoothPermissions()
                         } else {
                             viewModel.runTestPrint()
@@ -222,12 +233,12 @@ fun SettingsScreen(
                     onDismissStatus = viewModel::dismissTestPrintStatus,
                 )
 
-                // MODULE 2: Thermal Paper Width & Chunked Stream Buffer Config
+                // MODULE 2: Paper Width (58/80/100mm), Darkness Calibration, TSPL Polarity & Buffer Pacing
                 PaperAndBufferModule(
-                    selectedPaperWidth = uiState.settings.paperWidth,
-                    chunkSizeBytes = uiState.settings.chunkSizeBytes,
-                    chunkDelayMs = uiState.settings.chunkDelayMs,
+                    settings = uiState.settings,
                     onSelectPaperWidth = viewModel::selectPaperWidth,
+                    onDarknessChange = viewModel::selectDarknessLevel,
+                    onTsplInvertChange = viewModel::setTsplInvertBits,
                     onApplyPreset = viewModel::applyBufferPreset,
                     onChunkSizeChange = viewModel::updateChunkSize,
                     onChunkDelayChange = viewModel::updateChunkDelay,
@@ -247,420 +258,30 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun PrinterSelectionModule(
-    uiState: SettingsUiState,
-    onRequestPermission: () -> Unit,
-    onOpenBluetoothSettings: () -> Unit,
-    onSelectPrinter: (PairedPrinter) -> Unit,
-    onClearPrinter: () -> Unit,
-    onRunTestPrint: () -> Unit,
-    onCancelTestPrint: () -> Unit,
-    onDismissStatus: () -> Unit,
-) {
-    val isPrinting = uiState.testPrintState is PrintJobState.Connecting ||
-        uiState.testPrintState is PrintJobState.Printing
-
-    InstrumentModuleCard(
-        icon = Icons.Filled.Bluetooth,
-        title = stringResource(R.string.settings_section_printer),
-        trailingBadge = {
-            val (badgeText, badgeColor) = when (uiState.bluetoothStatus) {
-                BluetoothStatus.READY -> {
-                    if (uiState.settings.printerAddress != null) {
-                        stringResource(R.string.settings_bt_badge_selected) to StatusEmerald
-                    } else {
-                        stringResource(R.string.settings_bt_badge_ready) to MachinedBrass
-                    }
-                }
-                BluetoothStatus.NEEDS_PERMISSION -> stringResource(R.string.settings_bt_badge_permission) to MachinedBrass
-                BluetoothStatus.BLUETOOTH_OFF -> stringResource(R.string.settings_bt_badge_off) to ShutterRed
-                BluetoothStatus.UNSUPPORTED -> stringResource(R.string.settings_bt_badge_unsupported) to TitaniumSilver
-            }
-            StatusPill(text = badgeText, accentColor = badgeColor)
-        },
-    ) {
-        // Selected default printer summary bar
-        if (uiState.settings.printerAddress != null) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = GraphiteRecessed,
-                border = BorderStroke(1.dp, MachinedBrass.copy(alpha = 0.55f)),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.settings_default_printer_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MachinedBrass,
-                        )
-                        Text(
-                            text = uiState.settings.printerName ?: stringResource(R.string.settings_unknown_printer),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = ThermalPaperWhite,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = uiState.settings.printerAddress,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TitaniumSilver,
-                        )
-                    }
-                    IconButton(
-                        onClick = onClearPrinter,
-                        modifier = Modifier.testTag("clear_printer_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.settings_clear_printer_cd),
-                            tint = TitaniumSilver,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        // Bluetooth permission / state / paired devices list
-        when (uiState.bluetoothStatus) {
-            BluetoothStatus.UNSUPPORTED -> {
-                InlineHardwareNotice(
-                    icon = Icons.Filled.BluetoothDisabled,
-                    title = stringResource(R.string.settings_bt_unsupported_title),
-                    body = stringResource(R.string.settings_bt_unsupported_body),
-                )
-            }
-            BluetoothStatus.NEEDS_PERMISSION -> {
-                InlineHardwareNotice(
-                    icon = Icons.Filled.SettingsBluetooth,
-                    title = stringResource(R.string.settings_bt_permission_title),
-                    body = stringResource(R.string.settings_bt_permission_body),
-                    actionLabel = stringResource(R.string.settings_bt_grant_cta),
-                    actionTestTag = "grant_bluetooth_permission_button",
-                    onAction = onRequestPermission,
-                )
-            }
-            BluetoothStatus.BLUETOOTH_OFF -> {
-                InlineHardwareNotice(
-                    icon = Icons.Filled.BluetoothDisabled,
-                    title = stringResource(R.string.settings_bt_off_title),
-                    body = stringResource(R.string.settings_bt_off_body),
-                    actionLabel = stringResource(R.string.settings_open_bt_settings_cta),
-                    actionTestTag = "open_bluetooth_settings_button",
-                    onAction = onOpenBluetoothSettings,
-                )
-            }
-            BluetoothStatus.READY -> {
-                if (uiState.pairedPrinters.isEmpty()) {
-                    InlineHardwareNotice(
-                        icon = Icons.Filled.Print,
-                        title = stringResource(R.string.settings_no_paired_title),
-                        body = stringResource(R.string.settings_no_paired_body),
-                        actionLabel = stringResource(R.string.settings_pair_device_cta),
-                        actionTestTag = "pair_printer_settings_button",
-                        onAction = onOpenBluetoothSettings,
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = stringResource(R.string.settings_paired_devices_heading),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TitaniumSilver,
-                        )
-                        uiState.pairedPrinters.forEach { device ->
-                            val isSelected = device.address == uiState.settings.printerAddress
-                            PairedPrinterRow(
-                                printer = device,
-                                isSelected = isSelected,
-                                onClick = { onSelectPrinter(device) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Test print live feedback banner
-        AnimatedVisibility(visible = uiState.testPrintState !is PrintJobState.Idle) {
-            TestPrintStatusBanner(
-                state = uiState.testPrintState,
-                onDismiss = onDismissStatus,
-            )
-        }
-
-        // Primary Test Print CTA row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (isPrinting) {
-                OutlinedButton(
-                    onClick = onCancelTestPrint,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("cancel_test_print_button"),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, ShutterRed),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ShutterRed),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_cancel_print_cta),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-            } else {
-                Button(
-                    onClick = onRunTestPrint,
-                    enabled = uiState.settings.printerAddress != null,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("test_print_button"),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        disabledContainerColor = GraphiteElevated,
-                        disabledContentColor = TitaniumSilver.copy(alpha = 0.55f),
-                    ),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Print,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.settings_test_print_cta),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = onOpenBluetoothSettings,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("bluetooth_system_pair_button"),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, HairlineSeam),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TitaniumSilver),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_bt_pair_short),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PairedPrinterRow(
-    printer: PairedPrinter,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .testTag("paired_printer_${printer.address}"),
-        shape = RoundedCornerShape(10.dp),
-        color = if (isSelected) GraphiteElevated else GraphiteRecessed,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isSelected) MachinedBrass else HairlineSeam,
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                contentDescription = null,
-                tint = if (isSelected) MachinedBrass else TitaniumSilver,
-                modifier = Modifier.size(20.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = printer.name,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = ThermalPaperWhite,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (printer.isLikelyPrinter) {
-                        StatusPill(
-                            text = stringResource(R.string.settings_printer_tag),
-                            accentColor = MachinedBrass,
-                        )
-                    }
-                }
-                Text(
-                    text = printer.address,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TitaniumSilver,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TestPrintStatusBanner(
-    state: PrintJobState,
-    onDismiss: () -> Unit,
-) {
-    val (accent, headline, detail, progress) = when (state) {
-        PrintJobState.Connecting -> Quadruple(
-            MachinedBrass,
-            stringResource(R.string.print_status_connecting),
-            stringResource(R.string.print_status_connecting_detail),
-            null,
-        )
-        is PrintJobState.Printing -> {
-            val pct = (state.progress * 100f).roundToInt()
-            Quadruple(
-                MachinedBrass,
-                stringResource(R.string.print_status_streaming, pct),
-                "${state.bytesSent} / ${state.totalBytes} B",
-                state.progress,
-            )
-        }
-        PrintJobState.Success -> Quadruple(
-            StatusEmerald,
-            stringResource(R.string.print_status_test_success),
-            stringResource(R.string.print_status_test_success_detail),
-            1f,
-        )
-        is PrintJobState.Error -> Quadruple(
-            ShutterRed,
-            stringResource(R.string.print_status_error_title),
-            state.error.message,
-            null,
-        )
-        PrintJobState.Idle -> return
-    }
-
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = GraphiteRecessed,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(
-                        imageVector = when (state) {
-                            PrintJobState.Success -> Icons.Filled.CheckCircle
-                            is PrintJobState.Error -> Icons.Filled.ErrorOutline
-                            else -> Icons.Filled.Print
-                        },
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = headline,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = ThermalPaperWhite,
-                    )
-                }
-                if (state is PrintJobState.Success || state is PrintJobState.Error) {
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("dismiss_print_status_button"),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.action_ok),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = accent,
-                        )
-                    }
-                }
-            }
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = TitaniumSilver,
-            )
-            if (state is PrintJobState.Connecting) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape),
-                    color = MachinedBrass,
-                    trackColor = GraphiteElevated,
-                )
-            } else if (progress != null && state is PrintJobState.Printing) {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape),
-                    color = MachinedBrass,
-                    trackColor = GraphiteElevated,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun PaperAndBufferModule(
-    selectedPaperWidth: PaperWidth,
-    chunkSizeBytes: Int,
-    chunkDelayMs: Long,
+    settings: UserSettings,
     onSelectPaperWidth: (PaperWidth) -> Unit,
+    onDarknessChange: (Int) -> Unit,
+    onTsplInvertChange: (Boolean) -> Unit,
     onApplyPreset: (BufferPreset) -> Unit,
     onChunkSizeChange: (Int) -> Unit,
     onChunkDelayChange: (Long) -> Unit,
 ) {
+    val effectiveWidth = settings.effectivePaperWidth
+    val isBleCat = settings.printerProtocol == PrinterProtocol.BLE_CAT_PRINTER
+    val isTspl = settings.printerProtocol == PrinterProtocol.TSPL_SPP
+
     InstrumentModuleCard(
         icon = Icons.Filled.Tune,
         title = stringResource(R.string.settings_section_paper_buffer),
         trailingBadge = {
             StatusPill(
-                text = "${selectedPaperWidth.widthMm}MM · ${selectedPaperWidth.pixelWidth}PX",
+                text = "${effectiveWidth.widthMm}MM · ${effectiveWidth.pixelWidth}PX",
                 accentColor = MachinedBrass,
             )
         },
     ) {
-        // 58mm vs 80mm Paper Width Selector
+        // 58mm / 80mm / 100mm Paper Width Selector
         Text(
             text = stringResource(R.string.settings_paper_width_label),
             style = MaterialTheme.typography.labelSmall,
@@ -668,15 +289,18 @@ private fun PaperAndBufferModule(
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PaperWidth.entries.forEach { widthOption ->
-                val selected = widthOption == selectedPaperWidth
+                val enabled = !isBleCat || widthOption == PaperWidth.MM_58
+                val selected = widthOption == effectiveWidth
                 Surface(
                     modifier = Modifier
                         .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .alpha(if (enabled) 1f else 0.42f)
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { onSelectPaperWidth(widthOption) }
+                        .clickable(enabled = enabled) { onSelectPaperWidth(widthOption) }
                         .testTag("paper_width_${widthOption.widthMm}"),
                     shape = RoundedCornerShape(10.dp),
                     color = if (selected) GraphiteElevated else GraphiteRecessed,
@@ -686,21 +310,121 @@ private fun PaperAndBufferModule(
                     ),
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "${widthOption.widthMm}mm Roll",
+                            text = "${widthOption.widthMm}mm",
                             style = MaterialTheme.typography.titleMedium,
                             color = if (selected) MachinedBrass else ThermalPaperWhite,
                         )
                         Text(
-                            text = "${widthOption.pixelWidth}px · ${widthOption.pixelWidth / 8} B/row",
+                            text = "${widthOption.pixelWidth}px",
                             style = MaterialTheme.typography.labelSmall,
                             color = TitaniumSilver,
                         )
                     }
                 }
+            }
+        }
+
+        if (isBleCat) {
+            Text(
+                text = stringResource(R.string.settings_ble_head_locked_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MachinedBrass,
+            )
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        // Thermal Darkness / Density Calibration (-3..+3)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_darkness_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TitaniumSilver,
+                )
+                val darknessDescriptor = when {
+                    settings.darknessLevel <= -2 -> stringResource(R.string.settings_darkness_very_light)
+                    settings.darknessLevel == -1 -> stringResource(R.string.settings_darkness_calibrated)
+                    settings.darknessLevel == 0 -> stringResource(R.string.settings_darkness_neutral)
+                    settings.darknessLevel == 1 -> stringResource(R.string.settings_darkness_darker)
+                    else -> stringResource(R.string.settings_darkness_heavy)
+                }
+                Text(
+                    text = "${String.format(Locale.US, "%+d", settings.darknessLevel)} · $darknessDescriptor",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MachinedBrass,
+                )
+            }
+            Text(
+                text = stringResource(R.string.settings_darkness_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = TitaniumSilver,
+            )
+            Slider(
+                value = settings.darknessLevel.toFloat(),
+                onValueChange = { raw ->
+                    onDarknessChange(
+                        raw.roundToInt().coerceIn(
+                            UserSettings.MIN_DARKNESS_LEVEL,
+                            UserSettings.MAX_DARKNESS_LEVEL,
+                        ),
+                    )
+                },
+                valueRange = UserSettings.MIN_DARKNESS_LEVEL.toFloat()..UserSettings.MAX_DARKNESS_LEVEL.toFloat(),
+                steps = 5,
+                modifier = Modifier.testTag("darkness_level_slider"),
+                colors = SliderDefaults.colors(
+                    thumbColor = MachinedBrass,
+                    activeTrackColor = MachinedBrass,
+                    inactiveTrackColor = GraphiteElevated,
+                ),
+            )
+        }
+
+        // TSPL Bit Polarity Toggle (visible only in TSPL Label mode)
+        if (isTspl) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_tspl_invert_label),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ThermalPaperWhite,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_tspl_invert_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TitaniumSilver,
+                    )
+                }
+                Switch(
+                    checked = settings.tsplInvertBits,
+                    onCheckedChange = onTsplInvertChange,
+                    modifier = Modifier.testTag("tspl_invert_bits_switch"),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = BrassInk,
+                        checkedTrackColor = MachinedBrass,
+                        uncheckedThumbColor = TitaniumSilver,
+                        uncheckedTrackColor = GraphiteRecessed,
+                    ),
+                )
             }
         }
 
@@ -724,11 +448,12 @@ private fun PaperAndBufferModule(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 BufferPreset.entries.forEach { preset ->
-                    val isMatching = chunkSizeBytes == preset.chunkSizeBytes &&
-                        chunkDelayMs == preset.chunkDelayMs
+                    val isMatching = settings.chunkSizeBytes == preset.chunkSizeBytes &&
+                        settings.chunkDelayMs == preset.chunkDelayMs
                     Surface(
                         modifier = Modifier
                             .weight(1f)
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { onApplyPreset(preset) }
                             .testTag("buffer_preset_${preset.name.lowercase()}"),
@@ -772,13 +497,13 @@ private fun PaperAndBufferModule(
                     color = ThermalPaperWhite,
                 )
                 Text(
-                    text = "$chunkSizeBytes bytes",
+                    text = "${settings.chunkSizeBytes} bytes",
                     style = MaterialTheme.typography.labelMedium,
                     color = MachinedBrass,
                 )
             }
             Slider(
-                value = chunkSizeBytes.coerceIn(64, 512).toFloat(),
+                value = settings.chunkSizeBytes.coerceIn(64, 512).toFloat(),
                 onValueChange = { raw ->
                     val snapped = ((raw / 32f).roundToInt() * 32).coerceIn(64, 512)
                     onChunkSizeChange(snapped)
@@ -804,13 +529,13 @@ private fun PaperAndBufferModule(
                     color = ThermalPaperWhite,
                 )
                 Text(
-                    text = "${chunkDelayMs} ms",
+                    text = "${settings.chunkDelayMs} ms",
                     style = MaterialTheme.typography.labelMedium,
                     color = MachinedBrass,
                 )
             }
             Slider(
-                value = chunkDelayMs.coerceIn(0L, 100L).toFloat(),
+                value = settings.chunkDelayMs.coerceIn(0L, 100L).toFloat(),
                 onValueChange = { raw ->
                     val snapped = ((raw / 5f).roundToInt() * 5L).coerceIn(0L, 100L)
                     onChunkDelayChange(snapped)
@@ -836,7 +561,7 @@ private fun DefaultLensModule(
 ) {
     val effectiveSelectedId = selectedLensId
         ?.takeIf { id -> lenses.any { it.id == id } }
-        ?: lenses.firstOrNull { it.category == com.example.core.model.LensCategory.WIDE }?.id
+        ?: lenses.firstOrNull { it.category == LensCategory.WIDE }?.id
         ?: lenses.firstOrNull()?.id
 
     InstrumentModuleCard(
@@ -867,6 +592,7 @@ private fun DefaultLensModule(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onSelectLens(lens.id) }
                             .testTag("default_lens_${lens.id}"),
@@ -897,7 +623,7 @@ private fun DefaultLensModule(
                                     color = ThermalPaperWhite,
                                 )
                                 val focalNote = lens.focalLengthMm?.let {
-                                    String.format("%.1fmm lens · ID %s", it, lens.cameraId)
+                                    String.format(Locale.US, "%.1fmm lens · ID %s", it, lens.cameraId)
                                 } ?: "Camera ID ${lens.cameraId}"
                                 Text(
                                     text = focalNote,
@@ -914,7 +640,7 @@ private fun DefaultLensModule(
 }
 
 @Composable
-private fun InstrumentModuleCard(
+internal fun InstrumentModuleCard(
     icon: ImageVector,
     title: String,
     trailingBadge: @Composable () -> Unit,
@@ -961,7 +687,7 @@ private fun InstrumentModuleCard(
 }
 
 @Composable
-private fun InlineHardwareNotice(
+internal fun InlineHardwareNotice(
     icon: ImageVector,
     title: String,
     body: String,
@@ -1022,7 +748,7 @@ private fun InlineHardwareNotice(
 }
 
 @Composable
-private fun StatusPill(
+internal fun StatusPill(
     text: String,
     accentColor: Color,
 ) {
@@ -1039,10 +765,3 @@ private fun StatusPill(
         )
     }
 }
-
-private data class Quadruple<A, B, C, D>(
-    val first: A,
-    val second: B,
-    val third: C,
-    val fourth: D,
-)

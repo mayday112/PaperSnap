@@ -21,14 +21,19 @@ import com.example.printer.ThermalDitheringEngine
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlin.math.hypot
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 data class ThermalEditParams(
     val aspectRatio: CropAspectRatio = CropAspectRatio.INSTAX_3_4,
-    val freeCropZoom: Float = 1.0f, // 1.0f..2.0f center crop zoom when FREE is active
+    val cropScale: Float = 1.0f, // 1.0f..3.0f pinch-to-zoom framing
+    val cropPanX: Float = 0f,    // -1.0f..1.0f normalized horizontal framing offset
+    val cropPanY: Float = 0f,    // -1.0f..1.0f normalized vertical framing offset
     val rotationDegrees: Int = 0, // 0, 90, 180, 270
     val flipHorizontal: Boolean = false,
+    val autoContrast: Boolean = false,
+    val gammaLift: Float = DEFAULT_GAMMA_LIFT, // >1.0 lifts midtones/shadows to counter thermal dot gain
     val brightness: Float = 0f, // -0.6f..+0.6f
     val contrast: Float = 1.0f, // 0.5f..1.8f
     val sharpness: Float = 0.25f, // 0.0f..1.0f
@@ -37,7 +42,18 @@ data class ThermalEditParams(
     val polaroidFrameEnabled: Boolean = true,
     val captionText: String = "",
     val dateStampEnabled: Boolean = true,
-)
+) {
+    val isCustomFramed: Boolean
+        get() = cropScale > 1.01f || kotlin.math.abs(cropPanX) > 0.01f || kotlin.math.abs(cropPanY) > 0.01f
+
+    companion object {
+        const val DEFAULT_GAMMA_LIFT = 1.35f
+        const val MIN_GAMMA_LIFT = 0.70f
+        const val MAX_GAMMA_LIFT = 2.20f
+        const val MIN_CROP_SCALE = 1.0f
+        const val MAX_CROP_SCALE = 3.0f
+    }
+}
 
 data class ThermalRenderResult(
     val raster: MonochromeRaster,
@@ -46,19 +62,16 @@ data class ThermalRenderResult(
 
 /**
  * Pure-Kotlin + Android Graphics pipeline that transforms a captured/picked photo into an
- * exact 1-bit monochrome thermal print raster + WYSIWYG preview bitmap.
+ * exact 1-bit monochrome thermal print raster + WYSIWYG preview bitmap with thermal dot-gain
+ * gamma compensation and interactive pinch/drag crop framing.
  */
 object ThermalImagePipeline {
 
-    private const val MAX_DECODE_DIMENSION = 1280
+    private const val MAX_DECODE_DIMENSION = 1440
     private val DATE_STAMP_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("''yy MM dd")
 
     fun currentAnalogDateStamp(): String = LocalDate.now().format(DATE_STAMP_FORMATTER)
 
-    /**
-     * Decodes a source [Bitmap] from a `content://` Photo Picker URI or `file://` CameraX capture
-     * with EXIF orientation respected and memory-safe downsampling.
-     */
     fun decodeSourceBitmap(context: Context, uri: Uri): Result<Bitmap> = runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val source = ImageDecoder.createSource(context.contentResolver, uri)
@@ -96,13 +109,15 @@ object ThermalImagePipeline {
 
     /**
      * Executes the full thermal pipeline:
-     * Rotate/Flip -> Crop -> Scale to target paper dot width -> Grayscale + Tone (Brightness,
-     * Contrast, Sharpness) -> Creative Effect -> 1-bit Dither -> Crisp Date Stamp & Polaroid Frame.
+     * Rotate/Flip -> Interactive Pinch/Pan Aspect Crop -> Scale to paper dot width ->
+     * Auto-Contrast -> Thermal Dot-Gain Gamma Lift -> Sharpness/Tone/Effects ->
+     * 1-Bit Dither (with global darkness threshold bias) -> Crisp Date Stamp & Polaroid Frame.
      */
     fun renderThermalOutput(
         source: Bitmap,
         params: ThermalEditParams,
         paperWidth: PaperWidth,
+        ditherThreshold: Int = 128,
         captionTypeface: Typeface?,
         dateStampTypeface: Typeface?,
     ): ThermalRenderResult {
@@ -111,8 +126,14 @@ object ThermalImagePipeline {
         // 1. Rotate & Horizontal Flip
         val transformed = applyTransform(source, params.rotationDegrees, params.flipHorizontal)
 
-        // 2. Aspect Ratio Crop
-        val cropped = applyCrop(transformed, params.aspectRatio, params.freeCropZoom)
+        // 2. Interactive Aspect Ratio Crop + Pinch Zoom + Drag Pan
+        val cropped = applyCrop(
+            source = transformed,
+            aspectRatio = params.aspectRatio,
+            cropScale = params.cropScale,
+            cropPanX = params.cropPanX,
+            cropPanY = params.cropPanY,
+        )
         if (transformed !== source && transformed !== cropped) {
             transformed.recycle()
         }
@@ -128,20 +149,29 @@ object ThermalImagePipeline {
             cropped.recycle()
         }
 
-        // 4. Extract perceptual grayscale luma & apply Tone + Sharpness + Creative Effects
+        // 4. Extract perceptual grayscale luma
         var luma = ThermalBitmapProcessor.extractGrayscaleLuma(scaledPhoto)
         if (scaledPhoto !== source) {
             scaledPhoto.recycle()
         }
 
+        // 5. Optional Auto-Contrast (2nd..98th percentile stretch)
+        if (params.autoContrast) {
+            luma = applyAutoContrast(luma)
+        }
+
+        // 6. Thermal Dot-Gain Compensation (Gamma Lift)
+        luma = applyGammaLift(luma, params.gammaLift)
+
+        // 7. Soft Focus / Unsharp Mask Sharpness
         if (params.creativeEffect == CreativeEffect.SOFT_FOCUS) {
             luma = applySoftFocus(luma, photoTargetWidth, photoTargetHeight)
         }
-
         if (params.sharpness > 0.01f && params.creativeEffect != CreativeEffect.SOFT_FOCUS) {
             luma = applyUnsharpMask(luma, photoTargetWidth, photoTargetHeight, params.sharpness)
         }
 
+        // 8. Brightness, Contrast, and Creative Effects
         luma = applyToneAndEffects(
             luma = luma,
             width = photoTargetWidth,
@@ -151,15 +181,16 @@ object ThermalImagePipeline {
             effect = params.creativeEffect,
         )
 
-        // 5. Apply selected 1-bit thermal dithering mode to the photo area
+        // 9. 1-bit Thermal Dithering with calibrated darkness threshold bias
         val photoRaster = ThermalDitheringEngine.ditherLuma(
             luma = luma,
             width = photoTargetWidth,
             height = photoTargetHeight,
             mode = params.ditherMode,
+            threshold = ditherThreshold,
         )
 
-        // 6. Composite crisp 1-bit Date Stamp & optional Polaroid white border + caption
+        // 10. Crisp 1-bit Date Stamp & Polaroid Frame + Caption
         val finalRaster = composeOverlaysAndFrame(
             photoRaster = photoRaster,
             totalWidth = totalWidth,
@@ -176,6 +207,64 @@ object ThermalImagePipeline {
             raster = finalRaster,
             previewBitmap = previewBitmap,
         )
+    }
+
+    /**
+     * Applies power-law gamma lift (`out = 255 * (in / 255)^(1 / gamma)`).
+     * Values > 1.0 open up dark shadows and midtones to counter physical thermal dot bloom.
+     */
+    fun applyGammaLift(luma: IntArray, gammaLift: Float): IntArray {
+        val clampedGamma = gammaLift.coerceIn(
+            ThermalEditParams.MIN_GAMMA_LIFT,
+            ThermalEditParams.MAX_GAMMA_LIFT,
+        )
+        if (kotlin.math.abs(clampedGamma - 1.0f) < 0.01f) return luma
+
+        val invGamma = 1.0 / clampedGamma.toDouble()
+        val lut = IntArray(256) { v ->
+            (255.0 * (v / 255.0).pow(invGamma)).roundToInt().coerceIn(0, 255)
+        }
+        return IntArray(luma.size) { i -> lut[luma[i].coerceIn(0, 255)] }
+    }
+
+    /**
+     * Stretches luminance between the 2nd and 98th histogram percentiles so low-contrast
+     * or underexposed photos gain crisp highlights and defined shadows before dithering.
+     */
+    fun applyAutoContrast(luma: IntArray): IntArray {
+        if (luma.isEmpty()) return luma
+        val histogram = IntArray(256)
+        for (v in luma) {
+            histogram[v.coerceIn(0, 255)]++
+        }
+
+        val total = luma.size
+        val lowTarget = (total * 0.02f).roundToInt()
+        val highTarget = (total * 0.98f).roundToInt()
+
+        var cumulative = 0
+        var low = 0
+        var high = 255
+        for (i in 0..255) {
+            cumulative += histogram[i]
+            if (cumulative >= lowTarget) {
+                low = i
+                break
+            }
+        }
+        cumulative = 0
+        for (i in 0..255) {
+            cumulative += histogram[i]
+            if (cumulative >= highTarget) {
+                high = i
+                break
+            }
+        }
+
+        val span = (high - low).coerceAtLeast(16)
+        return IntArray(luma.size) { i ->
+            (((luma[i] - low) * 255f) / span).roundToInt().coerceIn(0, 255)
+        }
     }
 
     private fun applyTransform(
@@ -200,34 +289,49 @@ object ThermalImagePipeline {
     private fun applyCrop(
         source: Bitmap,
         aspectRatio: CropAspectRatio,
-        freeCropZoom: Float,
+        cropScale: Float,
+        cropPanX: Float,
+        cropPanY: Float,
     ): Bitmap {
         val srcW = source.width
         val srcH = source.height
         val targetRatio = aspectRatio.ratio
 
+        val baseW: Int
+        val baseH: Int
         if (targetRatio == null) {
-            val clampedZoom = freeCropZoom.coerceIn(1f, 2f)
-            if (clampedZoom <= 1.01f) return source
-            val cropW = (srcW / clampedZoom).roundToInt().coerceAtLeast(16)
-            val cropH = (srcH / clampedZoom).roundToInt().coerceAtLeast(16)
-            val left = ((srcW - cropW) / 2).coerceAtLeast(0)
-            val top = ((srcH - cropH) / 2).coerceAtLeast(0)
-            return Bitmap.createBitmap(source, left, top, cropW, cropH)
+            baseW = srcW
+            baseH = srcH
+        } else {
+            val currentRatio = srcW.toFloat() / srcH.toFloat()
+            if (currentRatio > targetRatio) {
+                baseH = srcH
+                baseW = (srcH * targetRatio).roundToInt().coerceIn(1, srcW)
+            } else {
+                baseW = srcW
+                baseH = (srcW / targetRatio).roundToInt().coerceIn(1, srcH)
+            }
         }
 
-        val currentRatio = srcW.toFloat() / srcH.toFloat()
-        val cropW: Int
-        val cropH: Int
-        if (currentRatio > targetRatio) {
-            cropH = srcH
-            cropW = (srcH * targetRatio).roundToInt().coerceIn(1, srcW)
-        } else {
-            cropW = srcW
-            cropH = (srcW / targetRatio).roundToInt().coerceIn(1, srcH)
+        val clampedScale = cropScale.coerceIn(
+            ThermalEditParams.MIN_CROP_SCALE,
+            ThermalEditParams.MAX_CROP_SCALE,
+        )
+        val cropW = (baseW / clampedScale).roundToInt().coerceIn(32, srcW)
+        val cropH = (baseH / clampedScale).roundToInt().coerceIn(32, srcH)
+
+        // Pan moves the photo inside the frame: dragging right (+panX) reveals more of the left side
+        val maxShiftX = ((srcW - cropW) / 2f).coerceAtLeast(0f)
+        val maxShiftY = ((srcH - cropH) / 2f).coerceAtLeast(0f)
+        val centerX = (srcW / 2f) - (cropPanX.coerceIn(-1f, 1f) * maxShiftX)
+        val centerY = (srcH / 2f) - (cropPanY.coerceIn(-1f, 1f) * maxShiftY)
+
+        val left = (centerX - cropW / 2f).roundToInt().coerceIn(0, (srcW - cropW).coerceAtLeast(0))
+        val top = (centerY - cropH / 2f).roundToInt().coerceIn(0, (srcH - cropH).coerceAtLeast(0))
+
+        if (left == 0 && top == 0 && cropW == srcW && cropH == srcH) {
+            return source
         }
-        val left = ((srcW - cropW) / 2).coerceAtLeast(0)
-        val top = ((srcH - cropH) / 2).coerceAtLeast(0)
         return Bitmap.createBitmap(source, left, top, cropW, cropH)
     }
 
@@ -260,9 +364,6 @@ object ThermalImagePipeline {
         return out
     }
 
-    /**
-     * Soft Focus blends a smooth 5x5 blur halo back onto the photo luminance for dreamy highlights.
-     */
     private fun applySoftFocus(
         luma: IntArray,
         width: Int,
@@ -272,7 +373,6 @@ object ThermalImagePipeline {
         val blurred = IntArray(luma.size)
         val radius = 3
 
-        // Horizontal separable box blur
         for (y in 0 until height) {
             val row = y * width
             for (x in 0 until width) {
@@ -288,7 +388,6 @@ object ThermalImagePipeline {
             }
         }
 
-        // Vertical separable box blur + screen/bloom blend
         for (y in 0 until height) {
             val row = y * width
             val yStart = (y - radius).coerceAtLeast(0)
@@ -302,7 +401,6 @@ object ThermalImagePipeline {
                 }
                 val glow = sum / count
                 val orig = luma[row + x]
-                // Blend 55% soft bloom + 45% original detail
                 blurred[row + x] = ((orig * 45 + glow * 55) / 100).coerceIn(0, 255)
             }
         }
@@ -338,7 +436,6 @@ object ThermalImagePipeline {
                         v *= (1f - falloff * falloff * 0.68f)
                     }
                     CreativeEffect.FILM_GRAIN -> {
-                        // Deterministic hash noise so film grain looks organic without frame-to-frame flicker
                         val hash = ((x * 374761393) xor (y * 668265263)) * 1274126177
                         val noise = (((hash ushr 24) and 0xFF) - 128) * 0.34f
                         v += noise
@@ -356,10 +453,6 @@ object ThermalImagePipeline {
         return out
     }
 
-    /**
-     * Composites crisp 1-bit retro date stamp and optional Polaroid-style white frame + caption
-     * AFTER dithering so text stays razor-sharp on thermal receipt paper.
-     */
     private fun composeOverlaysAndFrame(
         photoRaster: MonochromeRaster,
         totalWidth: Int,
@@ -374,17 +467,14 @@ object ThermalImagePipeline {
         val bottomChinPx = if (polaroidFrameEnabled) (totalWidth * 0.21f).roundToInt() else 0
         val finalHeight = topBorderPx + photoRaster.height + bottomChinPx
 
-        // Start from solid white thermal paper (false = white, true = black ink dot)
         val composedDots = BooleanArray(totalWidth * finalHeight) { false }
 
-        // Blit dithered photo into frame viewport
         for (py in 0 until photoRaster.height) {
             val dstRow = (topBorderPx + py) * totalWidth + sideBorderPx
             val srcRow = py * photoRaster.width
             System.arraycopy(photoRaster.dots, srcRow, composedDots, dstRow, photoRaster.width)
         }
 
-        // Draw crisp 1px hairline border around the photo viewport inside Polaroid frame
         if (polaroidFrameEnabled) {
             val left = sideBorderPx
             val right = sideBorderPx + photoRaster.width - 1
@@ -405,7 +495,6 @@ object ThermalImagePipeline {
             return MonochromeRaster(width = totalWidth, height = finalHeight, dots = composedDots)
         }
 
-        // Render crisp vector typography overlay on a scratch Canvas, then stamp non-transparent pixels
         val overlayBitmap = Bitmap.createBitmap(totalWidth, finalHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(overlayBitmap)
 
@@ -463,7 +552,6 @@ object ThermalImagePipeline {
                 val g = Color.green(argb)
                 val b = Color.blue(argb)
                 val lum = (299 * r + 587 * g + 114 * b) / 1000
-                // White outline punches clean paper space behind date digits; dark text burns black
                 composedDots[i] = lum < 128
             }
         }

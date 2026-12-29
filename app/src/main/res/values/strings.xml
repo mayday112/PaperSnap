@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">PaperSnap</string>
-    <string name="app_tagline">THERMAL RANGEFINDER · 58 / 80MM</string>
+    <string name="app_tagline">THERMAL RANGEFINDER · 58 / 80 / 100MM</string>
 
     <!-- Navigation -->
     <string name="nav_camera">Camera</string>
@@ -14,6 +14,11 @@
     <string name="camera_gallery_cd">Pick photo from gallery</string>
     <string name="camera_flash_cd">Toggle flash</string>
     <string name="camera_flip_cd">Switch between front and rear camera</string>
+    <string name="camera_mono_label">MONO</string>
+    <string name="camera_color_label">CLR</string>
+    <string name="camera_mono_toggle_cd">Toggle live monochrome viewfinder preview</string>
+    <string name="camera_ev_label">EV</string>
+    <string name="camera_ev_reset_cd">Reset exposure compensation to zero</string>
     <string name="camera_permission_title">Enable Camera Viewfinder</string>
     <string name="camera_permission_body">PaperSnap uses CameraX with physical lens detection so you can shoot directly across your Ultrawide, Wide, Telephoto, and Front lenses—or import any photo straight from your gallery.</string>
     <string name="camera_grant_permission_cta">Allow Camera Access</string>
@@ -36,10 +41,16 @@
 
     <string name="editor_crop_ratio_label">ASPECT RATIO PRESET</string>
     <string name="editor_free_crop_zoom_label">Free Crop Framing</string>
+    <string name="editor_pinch_drag_hint">PINCH / DRAG</string>
+    <string name="editor_reset_framing_cta">RESET CROP</string>
+    <string name="editor_pinch_drag_guide">Pinch with two fingers to zoom (up to 3.0×) and drag directly on the preview to frame your thermal print.</string>
     <string name="editor_flip_label">Flip Mirror</string>
 
     <string name="editor_tone_heading">THERMAL TONE CALIBRATION</string>
+    <string name="editor_auto_contrast_cta">AUTO</string>
     <string name="editor_reset_tone_cta">RESET</string>
+    <string name="editor_gamma_lift_label">Thermal Gamma Lift</string>
+    <string name="editor_gamma_lift_hint">Lifts shadows and midtones to counter physical thermal dot gain. Global darkness bias: %1$+d.</string>
     <string name="editor_brightness_label">Brightness</string>
     <string name="editor_contrast_label">Contrast</string>
     <string name="editor_sharpness_label">Sharpness</string>
@@ -52,40 +63,51 @@
 
     <string name="editor_ejecting_status">Ejecting Thermal Print… %1$d%%</string>
     <string name="editor_print_success_title">Print Ejected</string>
-    <string name="editor_print_success_body">All 1-bit ESC/POS raster bands and paper feed completed.</string>
+    <string name="editor_print_success_body">All 1-bit thermal raster bands and paper feed completed.</string>
     <string name="editor_print_done_cta">Done</string>
     <string name="editor_close_cta">Close</string>
     <string name="editor_retry_print_cta">Retry Print</string>
 
     <!-- Settings Screen -->
     <string name="settings_shell_title">Hardware Settings</string>
-    <string name="settings_subtitle_specs">BLUETOOTH SPP · PAPER · OPTICS</string>
+    <string name="settings_subtitle_specs">SPP · TSPL · BLE CAT · OPTICS</string>
     <string name="settings_back_cd">Back to viewfinder</string>
     <string name="settings_refresh_cd">Refresh Bluetooth devices and lenses</string>
 
     <string name="settings_section_printer">Thermal Printer</string>
+    <string name="settings_protocol_label">PRINTER PROTOCOL &amp; TRANSPORT</string>
     <string name="settings_default_printer_label">SAVED DEFAULT PRINTER</string>
-    <string name="settings_unknown_printer">Paired Thermal Printer</string>
+    <string name="settings_unknown_printer">Saved Thermal Printer</string>
     <string name="settings_clear_printer_cd">Clear saved default printer</string>
     <string name="settings_paired_devices_heading">PAIRED BLUETOOTH DEVICES</string>
     <string name="settings_printer_tag">PRINTER</string>
+    <string name="settings_ble_devices_heading">NEARBY BLE PRINTERS</string>
+    <string name="settings_ble_scan_cta">Scan BLE</string>
+    <string name="settings_ble_stop_scan_cta">Stop Scan</string>
+    <string name="settings_ble_scanning">Scanning for BLE Printers…</string>
+    <string name="settings_ble_empty_title">No BLE Printers Discovered</string>
+    <string name="settings_ble_empty_body">Power on your MX06, GB01, or GT01 mini BLE thermal printer and tap Scan BLE to discover it nearby.</string>
+    <string name="settings_cat_printer_tag">CAT BLE</string>
 
     <string name="settings_bt_badge_selected">SAVED</string>
     <string name="settings_bt_badge_ready">BT READY</string>
+    <string name="settings_ble_badge_scanning">SCANNING</string>
     <string name="settings_bt_badge_permission">PERMISSION</string>
     <string name="settings_bt_badge_off">BT OFF</string>
     <string name="settings_bt_badge_unsupported">NO BT</string>
 
     <string name="settings_bt_unsupported_title">Bluetooth Unavailable</string>
     <string name="settings_bt_unsupported_body">This device does not expose a Classic Bluetooth adapter required for SPP thermal printing.</string>
+    <string name="settings_ble_unsupported_body">This device does not support Bluetooth Low Energy (BLE) required for pocket Cat Printers.</string>
     <string name="settings_bt_permission_title">Bluetooth Access Needed</string>
     <string name="settings_bt_permission_body">Grant Nearby Devices (Bluetooth Connect) permission so PaperSnap can list your paired thermal printers and stream prints.</string>
+    <string name="settings_ble_permission_body">Grant Bluetooth Scan &amp; Connect permission (or Location on Android 10–11) so PaperSnap can discover nearby BLE mini printers.</string>
     <string name="settings_bt_grant_cta">Grant Bluetooth Access</string>
     <string name="settings_bt_off_title">Bluetooth Is Turned Off</string>
-    <string name="settings_bt_off_body">Turn on Bluetooth to see paired thermal printers and run a test print.</string>
+    <string name="settings_bt_off_body">Turn on Bluetooth to discover thermal printers and run a test print.</string>
     <string name="settings_open_bt_settings_cta">Open Bluetooth Settings</string>
     <string name="settings_no_paired_title">No Paired Printers Found</string>
-    <string name="settings_no_paired_body">Pair your 58mm or 80mm thermal printer in Android Bluetooth settings first, then return here to select it.</string>
+    <string name="settings_no_paired_body">Pair your 58mm, 80mm, or 100mm thermal printer in Android Bluetooth settings first, then return here to select it.</string>
     <string name="settings_pair_device_cta">Pair Printer in Settings</string>
     <string name="settings_test_print_cta">Test Print</string>
     <string name="settings_cancel_print_cta">Cancel Print</string>
@@ -93,14 +115,27 @@
 
     <string name="print_status_connecting">Connecting over SPP…</string>
     <string name="print_status_connecting_detail">Opening RFCOMM socket to thermal printer.</string>
+    <string name="print_status_connecting_ble">Connecting over BLE GATT…</string>
+    <string name="print_status_connecting_ble_detail">Negotiating MTU and discovering ae30/ae01 printer channel.</string>
     <string name="print_status_streaming">Streaming raster… %1$d%%</string>
     <string name="print_status_test_success">Test Print Sent</string>
-    <string name="print_status_test_success_detail">ESC/POS calibration pattern and paper feed completed.</string>
+    <string name="print_status_test_success_detail">Thermal calibration pattern and paper feed completed.</string>
+    <string name="print_status_test_success_protocol">%1$s calibration pattern and paper feed completed.</string>
     <string name="print_status_error_title">Print Failed</string>
     <string name="action_ok">OK</string>
 
-    <string name="settings_section_paper_buffer">Paper &amp; Buffer Tuning</string>
+    <string name="settings_section_paper_buffer">Paper, Darkness &amp; Buffer</string>
     <string name="settings_paper_width_label">THERMAL PAPER WIDTH</string>
+    <string name="settings_ble_head_locked_note">Pocket BLE Cat Printers use a fixed 58mm (384px) thermal print head.</string>
+    <string name="settings_darkness_label">THERMAL DARKNESS CALIBRATION</string>
+    <string name="settings_darkness_hint">Lower values (-1 to -3) counter physical dot gain so prints match the bright on-screen preview.</string>
+    <string name="settings_darkness_very_light">Very Light</string>
+    <string name="settings_darkness_calibrated">Thermal Calibrated</string>
+    <string name="settings_darkness_neutral">Neutral</string>
+    <string name="settings_darkness_darker">Darker</string>
+    <string name="settings_darkness_heavy">Very Dark</string>
+    <string name="settings_tspl_invert_label">Invert TSPL Bit Polarity</string>
+    <string name="settings_tspl_invert_hint">Standard TSPL2 uses 0 = black. Turn on only if your 100mm label printer outputs inverted negatives.</string>
     <string name="settings_buffer_tuning_label">CHUNKED STREAM PACING</string>
     <string name="settings_buffer_tuning_hint">Lower chunk sizes and higher delays prevent garbled prints on budget mini thermal printer buffers.</string>
     <string name="settings_chunk_size_label">Chunk Size</string>

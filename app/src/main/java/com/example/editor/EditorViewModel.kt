@@ -14,9 +14,9 @@ import com.example.core.model.CropAspectRatio
 import com.example.core.model.DitherMode
 import com.example.core.model.PrintError
 import com.example.core.model.PrintJobState
+import com.example.core.model.PrinterProtocol
 import com.example.core.model.UserSettings
 import com.example.data.settings.SettingsRepository
-import com.example.printer.EscPosEncoder
 import com.example.printer.MonochromeRaster
 import com.example.printer.ThermalPrintEngine
 import kotlinx.coroutines.Dispatchers
@@ -135,10 +135,10 @@ class EditorViewModel(
                 editParamsFlow,
                 settingsRepository.settingsFlow,
             ) { source, params, settings ->
-                Triple(source, params, settings.paperWidth)
+                Triple(source, params, settings)
             }
-                .debounce(40L)
-                .collectLatest { (source, params, paperWidth) ->
+                .debounce(45L)
+                .collectLatest { (source, params, settings) ->
                     if (source == null) return@collectLatest
                     _uiState.update { it.copy(isRenderingPreview = true) }
 
@@ -146,7 +146,8 @@ class EditorViewModel(
                         ThermalImagePipeline.renderThermalOutput(
                             source = source,
                             params = params,
-                            paperWidth = paperWidth,
+                            paperWidth = settings.effectivePaperWidth,
+                            ditherThreshold = settings.ditherThreshold,
                             captionTypeface = captionTypeface,
                             dateStampTypeface = dateStampTypeface,
                         )
@@ -171,13 +172,33 @@ class EditorViewModel(
         updateEditParams {
             it.copy(
                 aspectRatio = aspectRatio,
-                freeCropZoom = if (aspectRatio == CropAspectRatio.FREE) it.freeCropZoom else 1.0f,
+                cropScale = 1.0f,
+                cropPanX = 0f,
+                cropPanY = 0f,
             )
         }
     }
 
-    fun updateFreeCropZoom(zoom: Float) {
-        updateEditParams { it.copy(freeCropZoom = zoom.coerceIn(1.0f, 2.0f)) }
+    fun applyCropGesture(zoomFactor: Float, panDeltaXNormalized: Float, panDeltaYNormalized: Float) {
+        updateEditParams { current ->
+            val nextScale = (current.cropScale * zoomFactor).coerceIn(
+                ThermalEditParams.MIN_CROP_SCALE,
+                ThermalEditParams.MAX_CROP_SCALE,
+            )
+            val nextPanX = (current.cropPanX + panDeltaXNormalized).coerceIn(-1f, 1f)
+            val nextPanY = (current.cropPanY + panDeltaYNormalized).coerceIn(-1f, 1f)
+            current.copy(
+                cropScale = nextScale,
+                cropPanX = nextPanX,
+                cropPanY = nextPanY,
+            )
+        }
+    }
+
+    fun resetCropFraming() {
+        updateEditParams {
+            it.copy(cropScale = 1.0f, cropPanX = 0f, cropPanY = 0f)
+        }
     }
 
     fun rotate90() {
@@ -186,6 +207,21 @@ class EditorViewModel(
 
     fun toggleFlipHorizontal() {
         updateEditParams { it.copy(flipHorizontal = !it.flipHorizontal) }
+    }
+
+    fun toggleAutoContrast(enabled: Boolean) {
+        updateEditParams { it.copy(autoContrast = enabled) }
+    }
+
+    fun updateGammaLift(value: Float) {
+        updateEditParams {
+            it.copy(
+                gammaLift = value.coerceIn(
+                    ThermalEditParams.MIN_GAMMA_LIFT,
+                    ThermalEditParams.MAX_GAMMA_LIFT,
+                ),
+            )
+        }
     }
 
     fun updateBrightness(value: Float) {
@@ -202,7 +238,13 @@ class EditorViewModel(
 
     fun resetTone() {
         updateEditParams {
-            it.copy(brightness = 0f, contrast = 1.0f, sharpness = 0.25f)
+            it.copy(
+                autoContrast = false,
+                gammaLift = ThermalEditParams.DEFAULT_GAMMA_LIFT,
+                brightness = 0f,
+                contrast = 1.0f,
+                sharpness = 0.25f,
+            )
         }
     }
 
@@ -226,13 +268,17 @@ class EditorViewModel(
         updateEditParams { it.copy(dateStampEnabled = enabled) }
     }
 
-    fun hasBluetoothConnectPermission(): Boolean =
-        thermalPrintEngine.bluetoothManager.hasBluetoothConnectPermission()
+    fun hasRequiredPrintPermissions(): Boolean {
+        return when (_uiState.value.settings.printerProtocol) {
+            PrinterProtocol.BLE_CAT_PRINTER -> thermalPrintEngine.blePrinterManager.hasBlePermissions()
+            PrinterProtocol.ESC_POS_SPP,
+            PrinterProtocol.TSPL_SPP -> thermalPrintEngine.bluetoothManager.hasBluetoothConnectPermission()
+        }
+    }
 
     fun printCurrentPhoto() {
         val currentSettings = _uiState.value.settings
-        val address = currentSettings.printerAddress
-        if (address.isNullOrBlank()) {
+        if (currentSettings.printerAddress.isNullOrBlank()) {
             _uiState.update { it.copy(printJobState = PrintJobState.Error(PrintError.NoPrinterSelected)) }
             return
         }
@@ -242,27 +288,18 @@ class EditorViewModel(
         activePrintJob = viewModelScope.launch {
             _uiState.update { it.copy(printJobState = PrintJobState.Connecting) }
 
-            val payload = withContext(Dispatchers.Default) {
-                val raster = latestRaster ?: ThermalImagePipeline.renderThermalOutput(
+            val raster = latestRaster ?: withContext(Dispatchers.Default) {
+                ThermalImagePipeline.renderThermalOutput(
                     source = source,
                     params = editParamsFlow.value,
-                    paperWidth = currentSettings.paperWidth,
+                    paperWidth = currentSettings.effectivePaperWidth,
+                    ditherThreshold = currentSettings.ditherThreshold,
                     captionTypeface = captionTypeface,
                     dateStampTypeface = dateStampTypeface,
                 ).raster
-                EscPosEncoder.encodeRaster(
-                    raster = raster,
-                    feedLines = EscPosEncoder.DEFAULT_FEED_LINES,
-                )
             }
 
-            thermalPrintEngine.bluetoothManager
-                .sendEscPosPayload(
-                    deviceAddress = address,
-                    payload = payload,
-                    chunkSizeBytes = currentSettings.chunkSizeBytes,
-                    chunkDelayMs = currentSettings.chunkDelayMs,
-                )
+            thermalPrintEngine.printRaster(raster = raster, settings = currentSettings)
                 .collect { jobState ->
                     _uiState.update { it.copy(printJobState = jobState) }
                 }

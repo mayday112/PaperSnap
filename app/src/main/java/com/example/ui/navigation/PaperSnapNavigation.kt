@@ -19,6 +19,7 @@ import com.example.core.model.CropAspectRatio
 import com.example.data.settings.SettingsRepository
 import com.example.editor.EditorScreen
 import com.example.editor.EditorViewModel
+import com.example.printer.BlePrinterManager
 import com.example.printer.BluetoothPrinterManager
 import com.example.printer.ThermalPrintEngine
 import com.example.settings.SettingsScreen
@@ -37,7 +38,13 @@ fun PaperSnapNavHost() {
 
     val settingsRepository = remember(appContext) { SettingsRepository(appContext) }
     val bluetoothManager = remember(appContext) { BluetoothPrinterManager(appContext) }
-    val thermalPrintEngine = remember(bluetoothManager) { ThermalPrintEngine(bluetoothManager) }
+    val blePrinterManager = remember(appContext) { BlePrinterManager(appContext) }
+    val thermalPrintEngine = remember(bluetoothManager, blePrinterManager) {
+        ThermalPrintEngine(
+            bluetoothManager = bluetoothManager,
+            blePrinterManager = blePrinterManager,
+        )
+    }
     val lensDiscovery = remember(appContext) { PhysicalLensDiscovery(appContext) }
 
     var pendingPhotoUriString by rememberSaveable { mutableStateOf<String?>(null) }
